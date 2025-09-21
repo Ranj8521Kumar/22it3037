@@ -1,5 +1,14 @@
 const express = require('express');
-const { loggingMiddleware, logger } = require('./middleware/logging');
+const { 
+  loggingMiddleware, 
+  logger, 
+  securityHeaders, 
+  cors, 
+  sanitizeRequest, 
+  rateLimit, 
+  notFoundHandler, 
+  globalErrorHandler 
+} = require('../Logging Middleware');
 const apiRoutes = require('./routes/api');
 
 const app = express();
@@ -7,11 +16,22 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || 'localhost';
 
+// Trust proxy for accurate IP addresses (important for analytics)
+app.set('trust proxy', true);
+
+// Apply security middleware first
+app.use(securityHeaders);
+app.use(cors);
+
+// Request parsing middleware
 app.use(express.json({ limit: '10mb' })); 
 app.use(express.urlencoded({ extended: true })); // Parse URL-encoded bodies
 
-// Trust proxy for accurate IP addresses (important for analytics)
-app.set('trust proxy', true);
+// Request sanitization
+app.use(sanitizeRequest);
+
+// Rate limiting
+app.use(rateLimit(100, 15 * 60 * 1000)); // 100 requests per 15 minutes
 
 // Apply mandatory logging middleware
 app.use(loggingMiddleware);
@@ -33,44 +53,10 @@ app.get('/health', (req, res) => {
 app.use('/', apiRoutes);
 
 // 404 handler for undefined routes
-app.use('*', (req, res) => {
-  logger.warn('Route not found', {
-    requestId: req.requestId,
-    method: req.method,
-    path: req.originalUrl
-  });
-
-  res.status(404).json({
-    error: 'Not Found',
-    message: 'The requested endpoint does not exist',
-    code: 'ROUTE_NOT_FOUND',
-    availableEndpoints: {
-      'POST /shorturls': 'Create a new shortened URL',
-      'GET /shorturls/:shortcode': 'Get analytics for a shortened URL',
-      'GET /:shortcode': 'Redirect to original URL',
-      'GET /health': 'Health check endpoint',
-      'GET /admin/stats': 'Service statistics',
-      'POST /admin/maintenance': 'Perform maintenance'
-    }
-  });
-});
+app.use('*', notFoundHandler);
 
 // Global error handler
-app.use((error, req, res, next) => {
-  logger.error('Unhandled application error', {
-    requestId: req.requestId,
-    error: error.message,
-    stack: error.stack,
-    url: req.originalUrl,
-    method: req.method
-  });
-
-  res.status(500).json({
-    error: 'Internal Server Error',
-    message: 'An unexpected error occurred',
-    code: 'UNHANDLED_ERROR'
-  });
-});
+app.use(globalErrorHandler);
 
 // Graceful shutdown handling
 process.on('SIGTERM', () => {
